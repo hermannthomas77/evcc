@@ -3,6 +3,7 @@ package smarthome
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -68,19 +69,10 @@ func NewConnection(uri, ain, user, password string, unit int) (*Connection, erro
 
 // resolveUnitUID looks up the device by AIN and returns its unitUid at the given index
 func (c *Connection) resolveUnitUID(unit int) (string, error) {
-	sid, err := c.GetSessionID(c.Helper)
-	if err != nil {
-		return "", err
-	}
-
 	uri := fmt.Sprintf("%s/api/v0/smarthome/overview/devices", c.URI)
 
-	req, _ := request.New("GET", uri, nil, map[string]string{
-		"Authorization": "AVM-SID " + sid,
-	}, request.AcceptJSON)
-
 	var devices []Device
-	if err := c.DoJSON(req, &devices); err != nil {
+	if err := c.doJSON("GET", uri, nil, &devices); err != nil {
 		return "", err
 	}
 
@@ -97,21 +89,42 @@ func (c *Connection) resolveUnitUID(unit int) (string, error) {
 	return "", fmt.Errorf("ain not found: %s", c.AIN)
 }
 
+// doJSON executes an authorized REST API request. If the Fritzbox rejects the
+// session id, it is dropped and the request repeated once with a fresh login.
+func (c *Connection) doJSON(method, uri string, data any, res any) error {
+	for attempt := 0; ; attempt++ {
+		sid, err := c.GetSessionID(c.Helper)
+		if err != nil {
+			return err
+		}
+
+		headers := map[string]string{"Authorization": "AVM-SID " + sid}
+
+		var req *http.Request
+		if data != nil {
+			req, _ = request.New(method, uri, request.MarshalJSON(data), headers, request.JSONEncoding)
+		} else {
+			req, _ = request.New(method, uri, nil, headers, request.AcceptJSON)
+		}
+
+		err = c.DoJSON(req, res)
+
+		var se *request.StatusError
+		if attempt == 0 && errors.As(err, &se) && se.HasStatus(http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden) {
+			c.InvalidateSessionID(sid)
+			continue
+		}
+
+		return err
+	}
+}
+
 // getUnit fetches unit data from REST API
 func (c *Connection) getUnit() (Unit, error) {
-	sid, err := c.GetSessionID(c.Helper)
-	if err != nil {
-		return Unit{}, err
-	}
-
 	uri := fmt.Sprintf("%s/api/v0/smarthome/overview/units/%s", c.URI, url.PathEscape(c.UID))
 
-	req, _ := request.New("GET", uri, nil, map[string]string{
-		"Authorization": "AVM-SID " + sid,
-	}, request.AcceptJSON)
-
 	var unit Unit
-	if err := c.DoJSON(req, &unit); err != nil {
+	if err := c.doJSON("GET", uri, nil, &unit); err != nil {
 		return Unit{}, err
 	}
 
@@ -208,11 +221,6 @@ func (c *Connection) SwitchOff() error {
 
 // setSwitch sets the switch state via REST API
 func (c *Connection) setSwitch(on bool) error {
-	sid, err := c.GetSessionID(c.Helper)
-	if err != nil {
-		return err
-	}
-
 	state := "off"
 	if on {
 		state = "on"
@@ -226,12 +234,8 @@ func (c *Connection) setSwitch(on bool) error {
 		},
 	}
 
-	req, _ := request.New("PUT", uri, request.MarshalJSON(data), map[string]string{
-		"Authorization": "AVM-SID " + sid,
-	}, request.JSONEncoding)
-
 	var unit Unit
-	if err := c.DoJSON(req, &unit); err != nil {
+	if err := c.doJSON("PUT", uri, data, &unit); err != nil {
 		return err
 	}
 
