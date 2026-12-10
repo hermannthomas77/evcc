@@ -52,10 +52,33 @@ type Element struct {
 // MultimeterInterface contains power/energy measurements
 type MultimeterInterface struct {
 	State   string  `json:"state"`
-	Power   float64 `json:"power"`   // W
+	Power   float64 `json:"power"`   // mW
 	Voltage float64 `json:"voltage"` // V
 	Current float64 `json:"current"` // A
 	Energy  float64 `json:"energy"`  // Wh
+}
+
+// multimeter returns the multimeter interface if it provides valid readings
+func (u Unit) multimeter() *MultimeterInterface {
+	if u.Interfaces == nil || u.Interfaces.MultimeterInterface == nil || u.Interfaces.MultimeterInterface.State != "valid" {
+		return nil
+	}
+	return u.Interfaces.MultimeterInterface
+}
+
+// longestEnergies returns the energy statistics covering the longest period
+func (u Unit) longestEnergies() *Element {
+	if u.Statistics == nil {
+		return nil
+	}
+
+	var res *Element
+	for i, e := range u.Statistics.Energies {
+		if res == nil || e.Interval*int64(len(e.Values)) > res.Interval*int64(len(res.Values)) {
+			res = &u.Statistics.Energies[i]
+		}
+	}
+	return res
 }
 
 // OnOffInterface contains switch state

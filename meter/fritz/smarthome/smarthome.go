@@ -129,6 +129,10 @@ func (c *Connection) CurrentPower() (float64, error) {
 		return 0, err
 	}
 
+	if mm := unit.multimeter(); mm != nil {
+		return mm.Power / 1000, nil // mW ==> W
+	}
+
 	if unit.Statistics != nil && len(unit.Statistics.Powers) > 0 {
 		if stats := unit.Statistics.Powers[0].Values; len(stats) > 0 {
 			return (float64)(stats[0]) / 1000, nil
@@ -147,10 +151,21 @@ func (c *Connection) TotalEnergy() (float64, error) {
 		return 0, err
 	}
 
-	if unit.Statistics != nil && len(unit.Statistics.Energies) > 0 {
-		if stats := unit.Statistics.Energies[len(unit.Statistics.Energies)-1].Values; len(stats) > 0 {
-			return (float64)(stats[0]) / 1000, nil
+	// meter reading, only available if the smart meter provides full resolution
+	if mm := unit.multimeter(); mm != nil {
+		return mm.Energy / 1000, nil // Wh ==> kWh
+	}
+
+	// Without the meter reading, sum up the longest statistics. Its oldest value
+	// drops out when the period is full, which metrics handle as counter reset.
+	// Using a single statistics value instead would fall back to zero with every
+	// new period and could not serve as a counter.
+	if e := unit.longestEnergies(); e != nil && len(e.Values) > 0 {
+		var sum int64
+		for _, v := range e.Values {
+			sum += v
 		}
+		return float64(sum) / 1000, nil // Wh ==> kWh
 	}
 
 	return 0, api.ErrNotAvailable
